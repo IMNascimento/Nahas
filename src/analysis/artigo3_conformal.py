@@ -55,10 +55,21 @@ def rotulo_norm(n: dict):
     return None
 
 
+def _correntes(grid_root: str):
+    """run_ids correntes do grid (grid_summary.json); None se nao houver summary."""
+    sp = os.path.join(grid_root, "grid_summary.json")
+    if not os.path.exists(sp):
+        return None
+    return {r["run_id"] for r in json.load(open(sp))["summary"] if r.get("run_id")}
+
+
 def listar_execucoes(grid_root: str):
-    """[(symbol, model, norm, pasta)] das execucoes com CSV de teste e validacao."""
+    """[(symbol, model, norm, pasta)] das execucoes correntes com CSV de teste e validacao."""
     out = []
+    correntes = _correntes(grid_root)
     for p in sorted(glob.glob(os.path.join(grid_root, "*", "provenance.json"))):
+        if correntes is not None and os.path.basename(os.path.dirname(p)) not in correntes:
+            continue  # tentativa substituida (pasta orfa)
         j = json.load(open(p))
         norm = rotulo_norm(j["config"].get("normalization", {}))
         if norm is None:

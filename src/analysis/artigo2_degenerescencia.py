@@ -33,12 +33,23 @@ GRID = "artigo2_degenerescencia"
 CHAVES = ["symbol", "H", "K", "predictor", "policy"]
 
 
+def _correntes(grid_root: str):
+    """run_ids correntes do grid (grid_summary.json); None se nao houver summary."""
+    sp = os.path.join(grid_root, "grid_summary.json")
+    if not os.path.exists(sp):
+        return None
+    return {r["run_id"] for r in json.load(open(sp))["summary"] if r.get("run_id")}
+
+
 def carregar(grid_root: str) -> pd.DataFrame:
     linhas = []
+    correntes = _correntes(grid_root)
     for p in sorted(glob.glob(os.path.join(grid_root, "*", "provenance.json"))):
         d = os.path.dirname(p)
         if not os.path.exists(os.path.join(d, "metrics.json")):
             continue
+        if correntes is not None and os.path.basename(d) not in correntes:
+            continue  # tentativa substituida (pasta orfa); so as execucoes correntes
         prov = json.load(open(p))
         m = json.load(open(os.path.join(d, "metrics.json")))
         cfg, norm = prov["config"], prov["config"]["normalization"]
