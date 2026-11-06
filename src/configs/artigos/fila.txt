@@ -51,4 +51,6 @@ configs/artigos/artigo4_sementes_H24.json
 configs/artigos/artigo4_sementes_H24_linear.json
 configs/artigos/artigo4_sementes_H24_evomsn.json
 # 03/11/2026: artigo 5 movido para o fim com 2 workers (com 4, ~9 GB de RAM cada, OOM em 02/11 17:22 derrubou a sessao do tmux)
+# 06/11/2026: Transformer+EvoMSN ETH L=168 (semente 1710911661) estourou 6 h na reexecucao; refazer so ela com limite de 14 h
+cmd rerun_timeout_L168_evomsn NAHAS_TRAIN_TIMEOUT_S=50400 python run_grid.py configs/artigos/artigo4_L168_H1_evomsn.json --rerun-failed
 cmd artigo5_fluxo python run_streaming.py configs/artigos/artigo5_fluxo.json --workers 2 --gpus 0,1
