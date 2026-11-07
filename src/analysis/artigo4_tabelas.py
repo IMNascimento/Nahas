@@ -27,9 +27,11 @@ ARCH_COLOR = {"lstm": "#2a78d6", "transformer": "#eb6834", "linear": "#1baf7a"}
 ARCH_MARK = {"lstm": "o", "transformer": "s", "linear": "^"}
 
 
-def pval(p):
+def pval(p, perm=False):
     if p is None or not np.isfinite(p):
         return "--"
+    if perm and p <= 1e-3 + 1e-12:
+        return "$\\le$0.001"   # menor p atingivel com 999 permutacoes
     return "$<$0.001" if p < 1e-3 else f"{p:.3f}"
 
 
@@ -48,11 +50,11 @@ def tab_anova(an, out):
     rows = []
     for r in an.itertuples():
         rows.append(f"{TERM.get(r.term, r.term)} & {int(r.df)} & {r.ss:.2f} & {sci(r.F) if r.F >= 1e4 else fnum(r.F, 1)} & {pval(r.p)} & "
-                    f"{pval(r.p_perm)} & {fnum(r.eta2p)} & {fnum(r.omega2, 4)} & {'--' if r.term == 'asset' else fnum(100 * sh[r.term], 1)} \\\\")
+                    f"{pval(r.p_perm, perm=True)} & {fnum(r.eta2p)} & {fnum(r.omega2, 4)} & {'--' if r.term == 'asset' else fnum(100 * sh[r.term], 1)} \\\\")
     rows.append(f"Residual & {int(an.residual_df.iloc[0])} & {an.residual_ss.iloc[0]:.2f} & & & & & & {fnum(100 * sh['Residual'], 1)} \\\\")
     tabela(rows, "Term & df & SS & $F$ & $p$ & $p_{\\mathrm{perm}}$ & $\\eta^2_p$ & $\\omega^2$ & \\% SS w/o asset",
            "Analysis of variance of the log test RMSE over the 1200 cells of the $H=1$ design (type II sums of squares; seed as a fixed block). "
-           "Terms ordered by $\\omega^2$. The last column is the share of the sum of squares once the asset main effect, which is the price level "
+           "Terms ordered by $\\omega^2$; $p_{\\mathrm{perm}}$ from 999 permutations of the labels of the term within strata of the other factors (not computed for the seed, which is the blocking factor). The last column is the share of the sum of squares once the asset main effect, which is the price level "
            "of each pair, is removed; with $\\log U$ as response the $F$ statistics of every term without the asset are identical.",
            "tab:anova", out, "lrrrrrrrr")
 
