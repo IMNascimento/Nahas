@@ -11,7 +11,8 @@ replica H=24 (artigo1_principal_H24 + artigo4_sementes_H24*) e as ablacoes
                      p por permutacao (rotulos do fator permutados dentro dos estratos
                      dos demais), eta2 parcial, omega2; termos ordenados por omega2
   varcomp.csv        componentes de variancia do modelo misto (semente aleatoria)
-  tukey.csv          Tukey HSD entre normalizacoes dentro de cada arquitetura
+  tukey.csv          Tukey HSD entre normalizacoes dentro de cada arquitetura (sobre log U)
+  anova_logU.csv     a mesma ANOVA com log U como resposta (tira o nivel de preco do ativo)
   ratios.csv         razao de RMSE entre arquiteturas por normalizacao (media e sd sobre sementes)
   anova_H24.csv      a mesma decomposicao na replica H=24 (termos comuns)
   ablations.csv      Delta = log RMSE(global) - log RMSE(janela Z) por semente, com e sem
@@ -40,11 +41,22 @@ FACTORS = ["norm", "arch", "L", "asset"]
 TERMS = ["norm", "arch", "L", "asset", "norm:arch", "norm:L", "norm:asset", "arch:L", "arch:asset", "L:asset"]
 
 
+def _correntes(grid_dir):
+    """run_ids correntes do grid (grid_summary.json); None se nao houver summary."""
+    sp = os.path.join(grid_dir, "grid_summary.json")
+    if not os.path.exists(sp):
+        return None
+    return {r["run_id"] for r in json.load(open(sp))["summary"] if r.get("run_id")}
+
+
 def _ler(grid_root, grids, extra=None):
     rows = []
     for g in grids:
+        correntes = _correntes(os.path.join(grid_root, g))
         for mp in glob.glob(os.path.join(grid_root, g, "*", "metrics.json")):
             d = os.path.dirname(mp)
+            if correntes is not None and os.path.basename(d) not in correntes:
+                continue  # tentativa substituida ou parcial (pasta orfa): so as execucoes correntes
             pp = os.path.join(d, "provenance.json")
             if not os.path.exists(pp):
                 continue
@@ -55,6 +67,7 @@ def _ler(grid_root, grids, extra=None):
                          "asset": cfg["symbol"], "arch": p["model_type"], "norm": rotulo_norm(cfg.get("normalization", {})),
                          "seed": int(p["seed"]), "rmse": b["model"]["rmse"], "rmse_persist": b["persistence"]["rmse"],
                          "log_rmse": float(np.log(b["model"]["rmse"])), "U": b["model"]["rmse"] / b["persistence"]["rmse"],
+                         "log_U": float(np.log(b["model"]["rmse"] / b["persistence"]["rmse"])),
                          "use_layernorm": hp.get("use_layernorm"), "positional_encoding": hp.get("positional_encoding"),
                          "layer_norm": hp.get("layer_norm"), "duration_s": p.get("duration_s"), "commit": (p.get("code") or {}).get("commit")})
     return pd.DataFrame(rows)
@@ -64,8 +77,10 @@ def cells_h1(grid_root):
     grids = GRIDS_H1 + [os.path.basename(g) for g in glob.glob(os.path.join(grid_root, "artigo4_L*_H1*"))]
     df = _ler(grid_root, grids)
     df = df[df.H == 1]
-    # uma celula por (norm, arch, seed, L, asset): se houver duplicata (reexecucao), fica a mais recente
-    df = df.sort_values("run_dir").drop_duplicates(["norm", "arch", "seed", "L", "asset"], keep="last")
+    # uma celula por (norm, arch, seed, L, asset); com o filtro do grid_summary nao deve haver duplicata
+    dup = df.duplicated(["norm", "arch", "seed", "L", "asset"], keep=False)
+    if dup.any():
+        raise SystemExit(f"celulas duplicadas entre grades:\n{df[dup].sort_values(['norm','arch','seed','L','asset'])[['grid','run_dir','norm','arch','seed','L','asset']].to_string()}")
     return df.reset_index(drop=True)
 
 
@@ -123,11 +138,15 @@ def varcomp(df):
 
 
 def tukey(df):
+    """Tukey HSD entre normalizacoes dentro de cada arquitetura, sobre log U.
+    log U = log RMSE - log RMSE(persistencia), e a persistencia so depende de (ativo, L):
+    tira o nivel de preco do ativo, que sobre log RMSE infla os intervalos sem dizer nada
+    sobre a normalizacao. Os termos da ANOVA sem ativo/L sao identicos nas duas respostas."""
     from statsmodels.stats.multicomp import pairwise_tukeyhsd
     out = []
     for arch, g in df.groupby("arch"):
-        cm = g.groupby(["norm", "seed", "L", "asset"])["log_rmse"].mean().reset_index()
-        r = pairwise_tukeyhsd(cm["log_rmse"], cm["norm"], alpha=0.05)
+        cm = g.groupby(["norm", "seed", "L", "asset"])["log_U"].mean().reset_index()
+        r = pairwise_tukeyhsd(cm["log_U"], cm["norm"], alpha=0.05)
         t = pd.DataFrame(r.summary().data[1:], columns=r.summary().data[0])
         t.insert(0, "arch", arch)
         out.append(t)
@@ -193,6 +212,8 @@ def main():
     an, fit = anova(df, perms=a.perms)
     an.to_csv(os.path.join(a.out, "anova.csv"), index=False)
     print(an[["term", "df", "F", "p", "p_perm", "eta2p", "omega2"]].round(4).to_string())
+    anU, _ = anova(df.assign(log_rmse=df["log_U"]), perms=0)
+    anU.to_csv(os.path.join(a.out, "anova_logU.csv"), index=False)
     vc, md = varcomp(df)
     vc.to_csv(os.path.join(a.out, "varcomp.csv"), index=False); print(vc.round(5).to_string())
     tukey(df).to_csv(os.path.join(a.out, "tukey.csv"), index=False)
@@ -204,6 +225,7 @@ def main():
         an24.to_csv(os.path.join(a.out, "anova_H24.csv"), index=False); print("H24 celulas", len(h24))
     else:
         print(f"H24: {len(h24)} celulas, {h24.seed.nunique() if len(h24) else 0} semente(s); replica ainda incompleta")
+    _ler(a.grid_root, list(ABLATIONS.values())).to_csv(os.path.join(a.out, "ablation_cells.csv"), index=False)
     ab = ablations(a.grid_root, df)
     ab.to_csv(os.path.join(a.out, "ablations.csv"), index=False)
     print("ablacoes:", len(ab), "linhas")
