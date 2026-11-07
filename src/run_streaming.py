@@ -429,8 +429,10 @@ def main() -> int:
         for x in args:
             run_job(x)
     else:
+        # um processo novo por job: o Keras nao libera os modelos clonados no fine-tuning e a memoria
+        # acumulava entre jobs no mesmo processo ate o OOM (07/11). Nao altera resultados.
         ctx = multiprocessing.get_context("spawn")
-        with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as ex:
+        with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx, max_tasks_per_child=1) as ex:
             for fut in concurrent.futures.as_completed([ex.submit(run_job, x) for x in args]):
                 try:
                     fut.result()
