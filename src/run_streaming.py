@@ -264,15 +264,31 @@ def _run_policy(policy, meta, cfg, df, s0, stream, out_dir, seed, symbol, model,
     def replay_fn(state, a, b):
         return predict_fn(state, a, b)["y_hat"]
 
+    # Modelos candidatos reutilizados. clone_model+compile a cada fine-tuning deixava ~174 MB
+    # de grafos presos por chamada (medido em 08/11); com o gatilho CUSUM isso enchia a RAM.
+    # Basta um par: o candidato nunca e o modelo corrente, e o rejeitado so e usado no replay
+    # logo apos a rejeicao, antes do fine-tuning seguinte.
+    pool = []
+
+    def _candidato(cur):
+        for p in pool:
+            if p is not cur:
+                return p
+        novo = clone_model(cur)
+        novo.compile(optimizer=Adam(learning_rate=lr_ft), loss="mean_squared_error")
+        pool.append(novo)
+        return novo
+
     def finetune_fn(state, t):
         sl = finetune_slices(t, days=int(stream["finetune_days"]), val_days=int(stream["finetune_val_days"]),
                              embargo=embargo)
         tr, va = _prep(*sl["train"]), _prep(*sl["val"])
         cur = state["model"]
         val_cur = float(np.sqrt(np.mean((_predict_fixo(cur, va["Xs"]) - va["ys"]) ** 2)))
-        novo = clone_model(cur)
+        novo = _candidato(cur)
         novo.set_weights(cur.get_weights())
-        novo.compile(optimizer=Adam(learning_rate=lr_ft), loss="mean_squared_error")
+        for v in novo.optimizer.variables:       # Adam do zero, como um compile novo
+            v.assign(tf.zeros_like(v))
         t0 = time.time()
         hist = novo.fit(tr["Xs"], tr["ys"], validation_data=(va["Xs"], va["ys"]),
                         epochs=int(stream["finetune_epochs"]), batch_size=bs, verbose=0,
@@ -361,6 +377,14 @@ def _run_policy(policy, meta, cfg, df, s0, stream, out_dir, seed, symbol, model,
     return metrics
 
 
+def _limpar_keras():
+    """Libera grafos e modelos da politica que terminou (cada politica recarrega o modelo do disco)."""
+    import gc
+    import tensorflow as tf
+    tf.keras.backend.clear_session()
+    gc.collect()
+
+
 def run_job(args):
     spec, symbol, model, seed, gpu = args
     _setup_process(gpu)
@@ -391,6 +415,8 @@ def run_job(args):
                 print(f"[STREAM][ERRO] {os.path.basename(out_dir)}: {e}", flush=True)
                 with open(os.path.join(grid_root, "erros.log"), "a") as f:
                     f.write(f"{datetime.now().isoformat()} {os.path.basename(out_dir)} {e!r}\n")
+            finally:
+                _limpar_keras()
     return feitos
 
 
