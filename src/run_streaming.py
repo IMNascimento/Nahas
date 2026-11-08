@@ -213,6 +213,21 @@ def _load_prices(symbol, cfg, stream):
     return df, s0
 
 
+_PRED_BS = 1024
+
+
+def _predict_fixo(model, X):
+    """predict com lote de tamanho fixo: completa X com zeros ate multiplo de _PRED_BS e corta a saida.
+    Sem isso, cada chamada com n diferente (gatilho CUSUM preve de t ate o fim) gera um lote final
+    de formato novo, e o Transformer recompila o XLA a cada chamada, acumulando memoria ate travar
+    o servidor (07-08/11). As janelas sao previstas de forma independente, entao a saida nao muda."""
+    n = len(X)
+    pad = (-n) % _PRED_BS
+    if pad:
+        X = np.concatenate([X, np.zeros((pad,) + X.shape[1:], dtype=X.dtype)], axis=0)
+    return model.predict(X, verbose=0, batch_size=_PRED_BS)[:n]
+
+
 def _run_policy(policy, meta, cfg, df, s0, stream, out_dir, seed, symbol, model, norm_name):
     import tensorflow as tf
     from tensorflow.keras.callbacks import EarlyStopping
@@ -242,7 +257,7 @@ def _run_policy(policy, meta, cfg, df, s0, stream, out_dir, seed, symbol, model,
 
     def predict_fn(state, a, b):
         prep = _prep(a, b)
-        y_hat, scale = invert_block(state["model"].predict(prep["Xs"], verbose=0, batch_size=1024), prep,
+        y_hat, scale = invert_block(_predict_fixo(state["model"], prep["Xs"]), prep,
                                     processor, inverse_kind=inverse_kind)
         return {"y": prep["y"][:, 0], "y_hat": y_hat[:, 0], "y_last": prep["tw"][:, -1, 0], "scale": scale[:, 0]}
 
@@ -254,7 +269,7 @@ def _run_policy(policy, meta, cfg, df, s0, stream, out_dir, seed, symbol, model,
                              embargo=embargo)
         tr, va = _prep(*sl["train"]), _prep(*sl["val"])
         cur = state["model"]
-        val_cur = float(np.sqrt(np.mean((cur.predict(va["Xs"], verbose=0, batch_size=1024) - va["ys"]) ** 2)))
+        val_cur = float(np.sqrt(np.mean((_predict_fixo(cur, va["Xs"]) - va["ys"]) ** 2)))
         novo = clone_model(cur)
         novo.set_weights(cur.get_weights())
         novo.compile(optimizer=Adam(learning_rate=lr_ft), loss="mean_squared_error")
@@ -264,7 +279,7 @@ def _run_policy(policy, meta, cfg, df, s0, stream, out_dir, seed, symbol, model,
                         callbacks=[EarlyStopping(monitor="val_loss", patience=int(stream["finetune_patience"]),
                                                  restore_best_weights=True)])
         seg = time.time() - t0
-        val_novo = float(np.sqrt(np.mean((novo.predict(va["Xs"], verbose=0, batch_size=1024) - va["ys"]) ** 2)))
+        val_novo = float(np.sqrt(np.mean((_predict_fixo(novo, va["Xs"]) - va["ys"]) ** 2)))
         gpu_log.append({"t": int(t), "seconds": seg, "epochs": len(hist.history["loss"]),
                         "n_train": int(len(tr["ys"])), "n_val": int(len(va["ys"]))})
         return {"model": novo}, val_novo, val_cur, seg
