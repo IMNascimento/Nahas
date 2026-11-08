@@ -287,8 +287,7 @@ def _run_policy(policy, meta, cfg, df, s0, stream, out_dir, seed, symbol, model,
         val_cur = float(np.sqrt(np.mean((_predict_fixo(cur, va["Xs"]) - va["ys"]) ** 2)))
         novo = _candidato(cur)
         novo.set_weights(cur.get_weights())
-        for v in novo.optimizer.variables:       # Adam do zero, como um compile novo
-            v.assign(tf.zeros_like(v))
+        _zerar_adam(novo.optimizer, lr_ft)        # Adam do zero, como um compile novo
         t0 = time.time()
         hist = novo.fit(tr["Xs"], tr["ys"], validation_data=(va["Xs"], va["ys"]),
                         epochs=int(stream["finetune_epochs"]), batch_size=bs, verbose=0,
@@ -375,6 +374,16 @@ def _run_policy(policy, meta, cfg, df, s0, stream, out_dir, seed, symbol, model,
           f"aceitos={res['n_accepted']} alarmes={res['n_alarms']} gpu={metrics['gpu_minutes']:.1f} min "
           f"({elapsed / 60:.1f} min)", flush=True)
     return metrics
+
+
+def _zerar_adam(opt, lr):
+    """Zera contador e momentos do otimizador; a taxa de aprendizado (que no Keras 3 tambem e uma
+    variavel do otimizador) volta a lr. Zerar tudo, como na primeira versao, punha lr = 0."""
+    for v in opt.variables:
+        if v.path.endswith("learning_rate"):
+            continue
+        v.assign(np.zeros(v.shape, dtype=v.dtype))
+    opt.learning_rate.assign(lr)
 
 
 def _limpar_keras():
