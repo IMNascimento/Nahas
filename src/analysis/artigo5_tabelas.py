@@ -206,7 +206,7 @@ def tab_latency(lat, out):
            "(Table~\\ref{tab:events}) to the first alarm, pooled over events and seeds, against the same quantity for "
            "200 onset times drawn uniformly over the simulation period per run. A monitor that reacts to the events "
            "should show a shorter lag and a larger share within 72 hours for the events than for the random onsets.",
-           "tab:latency", out, "llrrrrrrrr", wide=True, pos="t")
+           "tab:latency", out, "llrrrrrrrr", pos="t")
 
 
 def tab_events(out):
