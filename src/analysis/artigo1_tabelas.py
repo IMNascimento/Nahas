@@ -217,37 +217,47 @@ def tab_seeds(h1, out):
     return pd.DataFrame(res)
 
 
+def _u(x):
+    """U com 4 casas perto de 1 (onde as diferencas estao) e 2 casas longe."""
+    return "--" if not np.isfinite(x) else (f"{x:.4f}" if x < 1.1 else f"{x:.2f}")
+
+
+ROLL_NORMS = ["anchored", "winZ", "global"]
+
+
 def tab_rolling(ro, out):
+    """U e posto (1 = menor erro) entre ancorada, janela Z, global Z e persistencia, dentro de cada backbone."""
     if ro.empty:
         return None
     rows = []
-    ro = ro.copy()
-    ro["cfg"] = ro.model.map(MODEL) + " / " + ro.norm.map(NORM)
+    origins = sorted(ro.origin.unique())
     for sym in ASSETS:
-        sub = ro[ro.symbol == sym]
-        if sub.empty:
-            continue
-        origins = sorted(sub.origin.unique())
-        cfgs = sorted(sub.cfg.unique())
-        # ranking por origem: persistencia (U=1) entra na ordenacao
-        ranks = {}
-        for o in origins:
-            s = sub[sub.origin == o].set_index("cfg")["U"].to_dict()
-            s["Persistence"] = 1.0
-            order = sorted(s, key=s.get)
-            ranks[o] = {c: (order.index(c) + 1, s[c]) for c in s}
-        for i, c in enumerate(cfgs + ["Persistence"]):
-            first = f"\\multirow{{{len(cfgs) + 1}}}{{*}}{{{ASSET[sym]}}}" if i == 0 else ""
-            cells = [f"{ranks[o][c][1]:.3f} ({ranks[o][c][0]})" if c in ranks[o] else "--" for o in origins]
-            rows.append(f"{first} & {c} & " + " & ".join(cells) + " \\\\")
+        for i, m in enumerate(("lstm", "transformer")):
+            sub = ro[(ro.symbol == sym) & (ro.model == m)]
+            ranks = {}
+            for o in origins:
+                u = sub[sub.origin == o].set_index("norm")["U"].to_dict()
+                u["persist"] = 1.0
+                ordem = sorted(u, key=u.get)
+                ranks[o] = {c: (ordem.index(c) + 1, u[c]) for c in u}
+            for k, n in enumerate(ROLL_NORMS):
+                first = f"\\multirow{{6}}{{*}}{{{ASSET[sym]}}}" if (i == 0 and k == 0) else ""
+                second = f"\\multirow{{3}}{{*}}{{{MODEL[m]}}}" if k == 0 else ""
+                cells = [f"{_u(ranks[o][n][1])} ({ranks[o][n][0]})" if n in ranks[o] else "--" for o in origins]
+                rows.append(f"{first} & {second} & {NORM[n]} & " + " & ".join(cells) + " \\\\")
+            if i == 0:
+                rows.append("\\cmidrule{2-" + str(3 + len(origins)) + "}")
         rows.append("\\midrule")
     rows = rows[:-1]
-    n_o = len(sorted(ro.origin.unique()))
-    head = "Asset & Configuration & " + " & ".join(f"Origin {o + 1}" for o in range(n_o))
+    blocos = ro.groupby(["symbol", "origin"]).agg(a=("test_first", "first"), b=("test_last", "first"))
+    datas = [(str(blocos.xs(o, level="origin").a.min())[:10], str(blocos.xs(o, level="origin").b.max())[:10]) for o in origins]
+    head = "Asset & Backbone & Normalization & " + " & ".join(f"Origin {o + 1}" for o in origins)
     tabela(rows, head,
-           "Rolling origin: Theil's $U$ and rank (in parentheses, 1 = smallest error) of each configuration in each of the five forecast origins, "
-           "$H = 1$, $L = 96$, seed of the main grid. Each origin trains on an expanding window that ends at the origin and tests on the following 90 days; the test blocks do not overlap.",
-           "tab:rolling", out, "ll" + "r" * n_o, wide=True)
+           "Rolling origin: Theil's $U$ and, in parentheses, the rank of each normalization among the anchored, window Z-score and global "
+           "Z-score operators and persistence ($U = 1$) within the same backbone (1 = smallest error), $H = 1$, $L = 96$, seed of the main grid. "
+           "Each origin trains on an expanding window that ends at the origin and tests on the following 90 days (2152 to 2154 forecasts); "
+           "the test blocks do not overlap and start on " + ", ".join(d[0] for d in datas) + ".",
+           "tab:rolling", out, "lll" + "r" * len(origins), wide=True)
     return ro
 
 
@@ -257,21 +267,24 @@ def tab_lsweep(ls, out):
         return None
     rows = []
     for sym in ASSETS:
-        for i, m in enumerate(("lstm", "transformer")):
-            first = f"\\multirow{{2}}{{*}}{{{ASSET[sym]}}}" if i == 0 else ""
+        for i, m in enumerate(MODELS):
+            first = f"\\multirow{{3}}{{*}}{{{ASSET[sym]}}}" if i == 0 else ""
             cells = []
             for n in ("anchored", "winZ"):
                 for L in Ls:
                     g = ls[(ls.symbol == sym) & (ls.model == m) & (ls.norm == n) & (ls.L == L)]
-                    cells.append(pm(g.U.mean(), g.U.std(ddof=1), 3) if len(g) > 1 else (fnum(g.U.mean(), 3) if len(g) else "--"))
+                    cells.append(f"{g.U.mean():.4f}" if len(g) else "--")
             rows.append(f"{first} & {MODEL[m]} & " + " & ".join(cells) + " \\\\")
         rows.append("\\midrule")
     rows = rows[:-1]
     k = len(Ls)
+    sd_a = ls[ls.norm == "anchored"].groupby(["symbol", "model", "L"]).U.std().max()
+    sd_w = ls[ls.norm == "winZ"].groupby(["symbol", "model", "L"]).U.std().max()
     head = (f"\\multirow{{2}}{{*}}{{Asset}} & \\multirow{{2}}{{*}}{{Backbone}} & \\multicolumn{{{k}}}{{c}}{{Anchored}} & \\multicolumn{{{k}}}{{c}}{{Window Z}} \\\\"
-            f"\\cmidrule(lr){{3-{2 + k}}}\\cmidrule(lr){{{3 + k}-{2 + 2 * k}}} & & " + " & ".join(f"$L{{=}}{L}$" for L in Ls) + " & " + " & ".join(f"${L}$" for L in Ls))
+            f"\\cmidrule(lr){{3-{2 + k}}}\\cmidrule(lr){{{3 + k}-{2 + 2 * k}}} & & " + " & ".join(f"$L{{=}}{L}$" for L in Ls) + " & " + " & ".join(f"$L{{=}}{L}$" for L in Ls))
     tabela(rows, head,
-           "Window length: Theil's $U$ (mean $\\pm$ one standard deviation over five seeds) for the anchored and the window Z-score operators, $H = 1$.",
+           "Window length: Theil's $U$ (mean over five seeds) for the anchored and the window Z-score operators, $H = 1$. "
+           f"The largest seed-to-seed standard deviation in a cell is {sd_a:.4f} for the anchored operator and {sd_w:.4f} for the window Z-score.",
            "tab:lsweep", out, "ll" + "r" * (2 * k), wide=True)
     return Ls
 
@@ -369,26 +382,28 @@ def fig_dispersion(d, out):
 
 
 def fig_lsweep(ls, out):
+    """U medio (4 ativos x 5 sementes) por L, um painel por backbone; global Z fica fora da escala e vai no texto."""
     Ls = sorted(ls.L.unique())
     if len(Ls) < 2:
         return
-    fig, axes = plt.subplots(1, 4, figsize=(7.2, 2.4), sharey=True)
-    for ax, sym in zip(axes, ASSETS):
-        for n in ("anchored", "winZ", "winMM", "global"):
-            for m in ("lstm", "transformer"):
-                g = ls[(ls.symbol == sym) & (ls.model == m) & (ls.norm == n)].groupby("L")["U"].agg(["mean", "std"]).reindex(Ls)
-                ax.errorbar(Ls, g["mean"], yerr=g["std"], marker=MARK[m], ms=3, lw=1, capsize=2, color=COLORS[n],
-                            ls="-" if m == "lstm" else "--", mfc="white" if m == "transformer" else None,
-                            label=f"{NORM[n]}, {MODEL[m]}" if sym == "BTCUSDT" else None)
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.5), sharey=True)
+    for ax, m in zip(axes, MODELS):
+        for n in ("anchored", "winZ", "winMM", "evomsn"):
+            g = ls[(ls.model == m) & (ls.norm == n)].groupby(["L", "symbol"]).U.mean().groupby("L")
+            mu, lo, hi = g.mean().reindex(Ls), g.min().reindex(Ls), g.max().reindex(Ls)
+            ax.fill_between(Ls, lo, hi, color=COLORS[n], alpha=0.15, lw=0)
+            ax.plot(Ls, mu, marker="o", ms=3, lw=2, color=COLORS[n], label=NORM[n])
         ax.axhline(1, color="#444444", lw=0.8)
         ax.set_xscale("log", base=2)
         ax.set_xticks(Ls)
         ax.set_xticklabels([str(L) for L in Ls])
-        ax.set_yscale("log")
-        ax.set_title(ASSET[sym], fontsize=9)
+        ax.minorticks_off()
+        ax.set_title(MODEL[m], fontsize=9)
         ax.set_xlabel("$L$ (hours)")
     axes[0].set_ylabel("Theil's $U$")
-    fig.legend(fontsize=6, ncol=4, loc="upper center", bbox_to_anchor=(0.5, 1.02))
+    axes[0].set_ylim(0.98, 1.72)
+    h, l = axes[0].get_legend_handles_labels()
+    fig.legend(h, l, fontsize=7, ncol=4, loc="upper center", bbox_to_anchor=(0.5, 1.0))
     fig.tight_layout(rect=(0, 0, 1, 0.9))
     fig.savefig(out)
     plt.close(fig)
@@ -430,8 +445,20 @@ def manchetes(runs, z, a, t, d, seeds, ro, ls):
         print(f"H={H} anchored deep U {g.U.min():.4f}-{g.U.max():.4f} DM {g.dm_stat.min():.2f}..{g.dm_stat.max():.2f}; "
               f"global U {runs[(runs.H == H) & (runs.norm == 'global')].U.min():.2f}-{runs[(runs.H == H) & (runs.norm == 'global')].U.max():.2f}")
     if ro is not None and not ro.empty:
-        print("rolling: anchored rank counts", ro[ro.norm == "anchored"].groupby("model").size().to_dict())
+        for m in ("lstm", "transformer"):
+            p = ro[ro.model == m].pivot_table(index=["symbol", "origin"], columns="norm", values="U")
+            ordem = ((p.anchored < p.winZ) & (p.winZ < p["global"])).sum()
+            print(f"rolling {m}: anchored<winZ<global em {ordem}/{len(p)}; anchored U {p.anchored.min():.4f}-{p.anchored.max():.4f} "
+                  f"(<1 em {(p.anchored < 1).sum()}); winZ {p.winZ.min():.4f}-{p.winZ.max():.4f}; global {p['global'].min():.2f}-{p['global'].max():.2f}")
+        a = ro[ro.norm == "anchored"]
+        print("rolling anchored |DM| max:", a.dm_stat.abs().max().round(2), "| DM<-1.96:", int((a.dm_stat < -1.96).sum()))
     print("L sweep levels:", sorted(ls.L.unique()))
+    for n in ("anchored", "winZ", "winMM", "evomsn", "global"):
+        for m in MODELS:
+            g = ls[(ls.norm == n) & (ls.model == m)].groupby(["L", "symbol"]).U.mean().groupby("L")
+            print(f"L {n:8s} {m:11s}", {int(L): (round(v.min(), 4), round(v.max(), 4)) for L, v in g})
+    w = ls.groupby(["symbol", "model", "L", "norm"]).U.mean().unstack("norm")
+    print("anchored < winZ em", int((w.anchored < w.winZ).sum()), "de", len(w), "celulas (ativo x backbone x L)")
     print("durations (min, mean by model):", (runs[runs.H == 1].groupby("model").duration_s.mean() / 60).round(0).to_dict(),
           "epochs:", runs[runs.H == 1].groupby("model").epochs.mean().round(0).to_dict())
 

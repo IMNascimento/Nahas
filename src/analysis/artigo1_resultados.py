@@ -19,7 +19,8 @@ de teste) e os calculos a posteriori que o texto pede, sem treinar nada:
   horizon_steps.csv RMSE por passo h das execucoes H=24 (ancorada), para comparar com
                     sqrt(h) x RMSE(1).
   rolling.csv       (se houver results/grid/artigo1_rolling_*) U por origem e configuracao.
-  lsweep.csv        (se houver results/grid/artigo4_L*_H1) U por L para ancorada e janela Z.
+  lsweep.csv        (se houver results/grid/artigo4_L*_H1[_linear|_evomsn]) U por L, todas as
+                    normalizacoes e backbones; L = 96 vem das grades H=1 do artigo 1.
 
     ./venv/bin/python analysis/artigo1_resultados.py --out results/artigo1
 """
@@ -239,14 +240,25 @@ def horizon_steps(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
+def _correntes(gp: str):
+    """run_ids correntes do grid_summary.json (None se a grade nao tiver summary)."""
+    sp = os.path.join(gp, "grid_summary.json")
+    return {r["run_id"] for r in json.load(open(sp))["summary"] if r.get("run_id")} if os.path.exists(sp) else None
+
+
+def _execucoes(gp: str):
+    cor = _correntes(gp)
+    for mp in sorted(glob.glob(os.path.join(gp, "*", "metrics.json"))):
+        d = os.path.dirname(mp)
+        pp = os.path.join(d, "provenance.json")
+        if os.path.exists(pp) and (cor is None or os.path.basename(d) in cor):
+            yield d, mp, pp
+
+
 def rolling(grid_root: str) -> pd.DataFrame:
     out = []
     for gp in sorted(glob.glob(os.path.join(grid_root, "artigo1_rolling_*_o*"))):
-        for mp in glob.glob(os.path.join(gp, "*", "metrics.json")):
-            d = os.path.dirname(mp)
-            pp = os.path.join(d, "provenance.json")
-            if not os.path.exists(pp):
-                continue
+        for d, mp, pp in _execucoes(gp):
             m, p = json.load(open(mp)), json.load(open(pp))
             b, cfg = m["baselines"], p["config"]
             out.append({"grid": os.path.basename(gp), "symbol": cfg["symbol"], "origin": int(os.path.basename(gp)[-1]),
@@ -260,12 +272,10 @@ def rolling(grid_root: str) -> pd.DataFrame:
 
 def lsweep(grid_root: str, df_h1: pd.DataFrame) -> pd.DataFrame:
     out = []
-    for gp in sorted(glob.glob(os.path.join(grid_root, "artigo4_L*_H1"))):
-        for mp in glob.glob(os.path.join(gp, "*", "metrics.json")):
-            d = os.path.dirname(mp)
-            pp = os.path.join(d, "provenance.json")
-            if not os.path.exists(pp):
-                continue
+    grades = [g for pat in ("artigo4_L*_H1", "artigo4_L*_H1_linear", "artigo4_L*_H1_evomsn")
+              for g in sorted(glob.glob(os.path.join(grid_root, pat)))]
+    for gp in grades:
+        for d, mp, pp in _execucoes(gp):
             m, p = json.load(open(mp)), json.load(open(pp))
             b, cfg = m["baselines"], p["config"]
             out.append({"L": int(cfg["window_size"]), "symbol": cfg["symbol"], "model": p["model_type"],
@@ -273,7 +283,7 @@ def lsweep(grid_root: str, df_h1: pd.DataFrame) -> pd.DataFrame:
                         "rmse": b["model"]["rmse"], "rmse_persist": b["persistence"]["rmse"],
                         "U": b["model"]["rmse"] / b["persistence"]["rmse"]})
     df = pd.DataFrame(out)
-    base = df_h1[df_h1.model.isin(["lstm", "transformer"]) & df_h1.norm.isin(["anchored", "winZ", "winMM", "global"])]
+    base = df_h1[df_h1.norm.isin(["anchored", "winZ", "winMM", "global", "evomsn"])]
     base = base[["L", "symbol", "model", "norm", "seed", "rmse", "rmse_persist", "U"]]
     return pd.concat([df, base], ignore_index=True) if len(df) else base
 
