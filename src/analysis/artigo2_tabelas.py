@@ -18,6 +18,8 @@ import matplotlib.pyplot as plt   # noqa: E402
 import numpy as np                # noqa: E402
 import pandas as pd               # noqa: E402
 
+REF_ARQ = None   # D entre arquiteturas das grades de referencia (artigo2_revisao.py), opcional
+
 ASSET_LABEL = {"BTCUSDT": "BTC", "ETHUSDT": "ETH"}
 POL_LABEL = {"legacy": "\\textsc{legacy}", "window_stats": "\\textsc{window-stats}"}
 PRED_LABEL = {"linear": "linear", "mlp": "MLP"}
@@ -113,7 +115,7 @@ def tab2(df, dD, out):
     tabela(rows, header,
            "Degeneracy across horizons and scales. Affected scales are those with $H < p_k$. $\\operatorname{std}(\\tilde{y})$ is the standard deviation of the normalized training target per scale (periods in the order of Table~\\ref{tab:periods}); $r$ is the contribution ratio \\eqref{eq:r} of the ensemble forecast of the LSTM (linear predictor); $D$ is the backbone invariance statistic \\eqref{eq:D} between the LSTM and the Transformer trained under the same normalization (\\textsc{window-stats} is identical for both predictors wherever every scale is affected).",
            "tab:degeneracy", os.path.join(out, "tables", "tab2_degeneracy.tex"), "cclcllllrrr", wide=True,
-           extra_note="$D = 0$ means that the two prediction files are identical to the last bit. Under \\textsc{legacy} at $H = 1$ the normalized target is zero up to floating point error and $r$ is at the level of $\\epsilon^2 = 10^{-16}$ times the variance ratio; at $H = 6$ and $H = 24$ the target is not null but the predicted dispersion is a fraction of the true one, and $r$ and $D$ are one to two orders of magnitude below their \\textsc{window-stats} values.")
+           extra_note="No pair of prediction files is identical: the smallest $D$ is $3.4{\\times}10^{-18}$, the rounding error of the denormalization. Under \\textsc{legacy} at $H = 1$ the normalized target is zero up to floating point error, so $r$ is the product of $\\epsilon^2 = 10^{-16}$, the variance of a backbone output trained on a null target and the inverse variance of the price level; at $H = 6$ and $H = 24$ the target is not null but the dispersion of the completed slice is a fraction of that of a full slice, $r$ is two and a half to four orders of magnitude below its \\textsc{window-stats} value and $D$ a factor of 3 to 40 below. Table~\\ref{tab:Dref} gives the reference distribution of $D$.")
 
 
 def tab3(df, out, K=3, nome="tab3_correction_k3", appendix=False):
@@ -201,7 +203,14 @@ def fig1(df, dD, out):
             bx.fill_between([1, 6, 24], g["min"].clip(lower=1e-20), g["max"].clip(lower=1e-20), color=cor, alpha=0.15, lw=0)
     bx.set_yscale("log"); bx.set_xscale("log"); bx.set_xticks([1, 6, 24]); bx.set_xticklabels(["1", "6", "24"])
     bx.set_ylim(1e-20, 1e-1); bx.set_xlabel("horizon $H$ (hours)"); bx.set_ylabel("backbone invariance $D$")
-    bx.annotate("exact zeros drawn at $10^{-20}$", (1.05, 1.6e-20), fontsize=7, color="#555555")
+    if REF_ARQ is not None:
+        # faixa de referencia: D LSTM x Transformer na mesma semente sob normalizacoes que funcionam (H = 1)
+        for nm, (cor_b, rot) in {"anchored": ("#999999", "anchored (near persistence)"),
+                                 "window_z": ("#cccccc", "window Z-score")}.items():
+            v = REF_ARQ[REF_ARQ.norm == nm].D
+            if len(v):
+                bx.axhspan(v.min(), v.max(), color=cor_b, alpha=0.25, lw=0, zorder=0)
+                bx.annotate(f"reference, {rot}", (1.05, v.max() * 1.25), fontsize=6.5, color="#555555")
     bx.legend(fontsize=7.5, loc="center right")
     bx.set_title("(b) LSTM vs Transformer disagreement", fontsize=9, loc="left")
     fig.tight_layout()
@@ -256,7 +265,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--res", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--ref", default="", help="D_entre_arquiteturas.csv de artigo2_revisao.py (faixa de referencia na fig. 1b)")
     a = ap.parse_args()
+    global REF_ARQ
+    if a.ref:
+        REF_ARQ = pd.read_csv(a.ref)
     os.makedirs(os.path.join(a.out, "tables"), exist_ok=True)
     os.makedirs(os.path.join(a.out, "figures"), exist_ok=True)
     df = pd.read_csv(os.path.join(a.res, "resultados.csv"))
