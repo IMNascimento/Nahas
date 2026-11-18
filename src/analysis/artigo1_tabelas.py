@@ -81,17 +81,18 @@ def tab_zero(z, out):
                 continue
             r = r.iloc[0]
             first = f"\\multirow{{{len(NORMS)}}}{{*}}{{{ASSET[sym]}}}" if i == 0 else ""
-            zero = fnum(r.rmse_zero, 1) if np.isfinite(r.rmse_zero) else "n/a"
-            rows.append(f"{first} & {NORM[n]} & {zero} & {fnum(r.rmse_persist, 1)} & {fnum(r.rmse_lstm, 1)} & "
-                        f"{fnum(r.rmse_transformer, 1)} & {fnum(r.rmse_linear, 1)} \\\\")
+            nd = 1 if r.rmse_persist >= 10 else 3      # SOL e BNB: 3 casas, senao as celulas parecem iguais
+            zero = fnum(r.rmse_zero, nd) if np.isfinite(r.rmse_zero) else "n/a"
+            rows.append(f"{first} & {NORM[n]} & {zero} & {fnum(r.rmse_persist, nd)} & {fnum(r.rmse_lstm, nd)} & "
+                        f"{fnum(r.rmse_transformer, nd)} & {fnum(r.rmse_linear, nd)} \\\\")
         rows.append("\\midrule")
     rows = rows[:-1]
     tabela(rows, "Asset & Normalization & Zero output & Persistence & LSTM & Transformer & Linear",
-           "The implicit forecast. RMSE, in the original units, of the forecast issued at zero network output (Proposition~\\ref{prop:implicit}), "
+           "The implicit forecast. RMSE, in the original units, of the forecast issued at zero network output (Observation~\\ref{prop:implicit}), "
            "of persistence and of the trained networks (mean over five seeds), $H = 1$, $L = 96$. The zero-output forecast is the training mean under "
            "global Z-score, the window mean under window Z-score, the window minimum under window MinMax and the last price under the anchored operator, "
            "where it coincides with persistence by construction. Under EvoMSN the zero output returns the multi-scale backbone forecast, which is not a "
-           "closed-form statistic of the window and is analysed in the companion paper.",
+           "closed-form statistic of the window and is not reported.",
            "tab:zero", out, "llrrrrr")
 
 
@@ -105,23 +106,23 @@ def tab_amp(a, out):
                 continue
             r = r.iloc[0]
             first = f"\\multirow{{{len(NORMS)}}}{{*}}{{{ASSET[sym]}}}" if i == 0 else ""
-            rows.append(f"{first} & {NORM[n]} & {sci(r.mean_s2)} & {sci(r.mean_eps2)} & {sci(r['product'])} & {sci(r.mse)} & "
+            rows.append(f"{first} & {NORM[n]} & {sci(r.mean_s)} & {sci(r.mean_s2)} & {sci(r.mean_eps2)} & {sci(r['product'])} & {sci(r.mse)} & "
                         f"{fnum(r.cov_term / r.mse, 3)} & {fnum(r.corr_s2_eps2, 3)} \\\\")
         rows.append("\\midrule")
     rows = rows[:-1]
-    tabela(rows, "Asset & Normalization & $\\overline{s^2}$ & $\\overline{\\varepsilon^2}$ & $\\overline{s^2}\\,\\overline{\\varepsilon^2}$ & MSE & "
+    tabela(rows, "Asset & Normalization & $\\bar{s}$ & $\\overline{s^2}$ & $\\overline{\\varepsilon^2}$ & $\\overline{s^2}\\,\\overline{\\varepsilon^2}$ & MSE & "
            "$\\mathrm{Cov}/\\mathrm{MSE}$ & $\\rho(s^2, \\varepsilon^2)$",
-           "Amplification (Proposition~\\ref{prop:amplification}), LSTM backbone, $H = 1$, seed of the main grid. Mean squared scale over the test set, "
+           "Amplification (Observation~\\ref{prop:amplification}), LSTM backbone, $H = 1$, seed of the main grid. Mean scale (USDT per normalized unit), mean squared scale over the test set, "
            "mean normalized squared error, their product, the realized MSE in the original units, the covariance term $\\mathrm{MSE} - \\overline{s^2}\\,\\overline{\\varepsilon^2}$ "
            "as a share of the MSE, and the correlation between $s^2$ and $\\varepsilon^2$. Under the global scaler $s$ is constant and the covariance is exactly zero.",
-           "tab:amp", out, "llrrrrrr")
+           "tab:amp", out, "llrrrrrrr")
 
 
 def _cell(g, col, nd):
     return pm(g[col].mean(), g[col].std(ddof=1), nd)
 
 
-def tab_main(h1, out_main, out_app):
+def tab_main(h1, out_main, out_app, dp=None):
     rows, rows_app = [], []
     for sym in ASSETS:
         for i, n in enumerate(NORMS):
@@ -129,7 +130,12 @@ def tab_main(h1, out_main, out_app):
             cells, cells_app = [], []
             for m in MODELS:
                 g = h1[(h1.symbol == sym) & (h1.norm == n) & (h1.model == m)]
-                cells.append(f"{_cell(g, 'U', 3)} & {g.dm_stat.mean():.1f}")
+                if dp is not None:
+                    q = dp[(dp.symbol == sym) & (dp.norm == n) & (dp.model == m)].iloc[0]
+                    star = "$^{*}$" if q.p_holm < 0.05 else ""
+                    cells.append(f"{_cell(g, 'U', 3)} & {q.dm_pooled:.1f}{star}")
+                else:
+                    cells.append(f"{_cell(g, 'U', 3)} & {g.dm_stat.mean():.1f}")
                 cells_app.append(f"{g.rmse.mean():.1f} & {g.mae.mean():.1f} & {g.corr_returns.mean():.3f} & {g.dir_acc.mean():.3f}")
             rows.append(f"{first} & {NORM[n]} & " + " & ".join(cells) + " \\\\")
             rows_app.append(f"{first} & {NORM[n]} & " + " & ".join(cells_app) + " \\\\")
@@ -139,7 +145,9 @@ def tab_main(h1, out_main, out_app):
             "\\cmidrule(lr){3-4}\\cmidrule(lr){5-6}\\cmidrule(lr){7-8} & & $U$ & DM & $U$ & DM & $U$ & DM")
     tabela(rows, head,
            "Main comparison at $H = 1$, $L = 96$: Theil's $U$ (mean $\\pm$ one standard deviation over five seeds) and the Diebold-Mariano statistic against persistence "
-           "(mean over seeds; positive means a larger error than persistence; $|\\mathrm{DM}| > 1.96$ is significant at the 5\\% level). "
+           "computed on the squared-error differential averaged over the five seeds (Harvey-Leybourne-Newbold correction, Newey-West long-run variance; "
+           "positive means a larger error than persistence). $^{*}$: significant at the 5\\% level after a Holm correction over the 60 configurations. "
+           "Per-seed tests are summarized in Table~\\ref{tab:tests}. "
            "RMSE, MAE, return correlation and directional accuracy are in Table~\\ref{tab:mainapp}.",
            "tab:main", out_main, "llrrrrrr")
     head_app = ("\\multirow{2}{*}{Asset} & \\multirow{2}{*}{Normalization} & \\multicolumn{4}{c}{LSTM} & \\multicolumn{4}{c}{Transformer} & \\multicolumn{4}{c}{Linear} \\\\"
@@ -208,13 +216,73 @@ def tab_seeds(h1, out):
         rows.append("\\midrule")
     rows = rows[:-1]
     head = ("\\multirow{2}{*}{Asset} & \\multirow{2}{*}{Backbone} & \\multicolumn{3}{c}{Anchored vs.\\ window Z} & \\multicolumn{3}{c}{Anchored vs.\\ window MinMax} \\\\"
-            "\\cmidrule(lr){3-5}\\cmidrule(lr){6-8} & & $\\Delta$ (\\%) & $t$ & sign")
+            "\\cmidrule(lr){3-5}\\cmidrule(lr){6-8} & & $\\Delta$ (\\%) & $t$ & sign & $\\Delta$ (\\%) & $t$ & sign")
     tabela(rows, head,
            "Paired comparison over five seeds, $H = 1$, $L = 96$: mean difference in log RMSE between the anchored operator and the window operator "
            "(in percent; negative means the anchored operator has the smaller error), paired $t$ statistic with four degrees of freedom "
            "($|t| > 2.78$ is significant at the 5\\% level) and number of seeds on which the anchored operator is better.",
            "tab:seeds", out, "llrrrrrr")
     return pd.DataFrame(res)
+
+
+def tab_tests(ds, dp, dh, mc, out):
+    """Resumo dos testes refeitos: rejeicoes por semente (Holm em 300), configuracoes (Holm em 60), MCS e H>1 por passo."""
+    rows = []
+    for m in MODELS:
+        for i, n in enumerate(NORMS):
+            first = f"\\multirow{{{len(NORMS)}}}{{*}}{{{MODEL[m]}}}" if i == 0 else ""
+            a = ds[(ds.model == m) & (ds.norm == n)]
+            b = dp[(dp.model == m) & (dp.norm == n)]
+            c = mc[(mc.model == m) & (mc.norm == n)]
+            cells = [f"{int(a.rej_worse.sum())}/{len(a)}", f"{int(a.rej_better.sum())}/{len(a)}",
+                     f"{int(((b.p_holm < .05) & (b.dm_pooled > 0)).sum())}/{len(b)}", f"{int(c.in_mcs90.sum())}/{len(c)}"]
+            for H in (6, 24):
+                e = dh[(dh.H == H) & (dh.model == m) & (dh.norm == n)]
+                st, av = e[e.step > 0], e[e.step == 0]
+                cells.append(f"{int(((st.p_holm < .05) & (st.dm > 0)).sum())}/{len(st)}")
+                cells.append(f"{int(((av.p_holm < .05) & (av.dm > 0)).sum())}/{len(av)}")
+            rows.append(f"{first} & {NORM[n]} & " + " & ".join(cells) + " \\\\")
+        rows.append("\\midrule")
+    rows = rows[:-1]
+    head = ("\\multirow{2}{*}{Backbone} & \\multirow{2}{*}{Normalization} & \\multicolumn{4}{c}{$H = 1$} & \\multicolumn{2}{c}{$H = 6$} & \\multicolumn{2}{c}{$H = 24$} \\\\"
+            "\\cmidrule(lr){3-6}\\cmidrule(lr){7-8}\\cmidrule(lr){9-10} & & worse & better & pooled & MCS & steps & mean & steps & mean")
+    tabela(rows, head,
+           "Significance against persistence after multiple-testing correction. $H = 1$: number of runs (asset $\\times$ seed) with a Diebold-Mariano statistic "
+           "significantly positive (worse) or negative (better) after a Holm correction over all 300 runs; number of assets on which the test on the seed-averaged loss "
+           "is significantly positive after a Holm correction over the 60 configurations; number of assets on which the configuration belongs to the 90\\% Model Confidence Set "
+           "\\citep{Hansen2011MCS} of the 15 configurations and persistence ($T_{\\max}$ statistic, moving-block bootstrap with 24-hour blocks, 1000 replications). "
+           "$H = 6, 24$ (seed of the main grid): number of asset-step pairs whose per-step test (lag at least $h - 1$) is significantly positive, and number of assets whose test on "
+           "the loss averaged over the $H$ steps (lag at least $H - 1$) is significantly positive, with a Holm correction within each horizon. No test in the table is significantly negative.",
+           "tab:tests", out, "llrrrrrrrr")
+
+
+def tab_horizon_app(runs, dh, out):
+    rows = []
+    for sym in ASSETS:
+        for i, m in enumerate(MODELS):
+            first = f"\\multirow{{3}}{{*}}{{{ASSET[sym]}}}" if i == 0 else ""
+            cells = []
+            for H in (6, 24):
+                for n in ("anchored", "winZ", "global"):
+                    r = runs[(runs.H == H) & (runs.symbol == sym) & (runs.model == m) & (runs.norm == n)]
+                    e = dh[(dh.H == H) & (dh.symbol == sym) & (dh.model == m) & (dh.norm == n) & (dh.step == 0)]
+                    if r.empty or e.empty:
+                        cells.append("-- & --"); continue
+                    e = e.iloc[0]
+                    star = "$^{*}$" if e.p_holm < 0.05 else ""
+                    v = round(float(e.dm), 1) + 0.0          # evita "-0.0"
+                    cells.append(f"{_u(r.U.iloc[0])} & {v:.1f}{star}")
+            rows.append(f"{first} & {MODEL[m]} & " + " & ".join(cells) + " \\\\")
+        rows.append("\\midrule")
+    rows = rows[:-1]
+    head = ("& & \\multicolumn{6}{c}{$H = 6$} & \\multicolumn{6}{c}{$H = 24$} \\\\"
+            "\\cmidrule(lr){3-8}\\cmidrule(lr){9-14} & & \\multicolumn{2}{c}{Anchored} & \\multicolumn{2}{c}{Window Z} & \\multicolumn{2}{c}{Global Z} & "
+            "\\multicolumn{2}{c}{Anchored} & \\multicolumn{2}{c}{Window Z} & \\multicolumn{2}{c}{Global Z} \\\\"
+            "Asset & Backbone & $U$ & DM & $U$ & DM & $U$ & DM & $U$ & DM & $U$ & DM & $U$ & DM")
+    tabela(rows, head,
+           "Theil's $U$ over the $H$ steps and Diebold-Mariano statistic on the loss averaged over the $H$ steps, per asset, seed of the main grid, $L = 96$. "
+           "$^{*}$: significant at 5\\% after a Holm correction within each horizon.",
+           "tab:horizonapp", out, "llrrrrrrrrrrrr", wide=True, pos="!htb")
 
 
 def _u(x):
@@ -486,7 +554,15 @@ def main():
     h1 = runs[runs.H == 1]
     tab_zero(z, os.path.join(T, "tab1_zero_output.tex"))
     tab_amp(a, os.path.join(T, "tab2_amplification.tex"))
-    tab_main(h1, os.path.join(T, "tab3_main.tex"), os.path.join(T, "tabA1_main_app.tex"))
+    novos = all(os.path.exists(os.path.join(a_.res, f)) for f in ("dm_seeds.csv", "dm_pooled.csv", "dm_horizon.csv", "mcs.csv"))
+    dp = pd.read_csv(os.path.join(a_.res, "dm_pooled.csv")) if novos else None
+    tab_main(h1, os.path.join(T, "tab3_main.tex"), os.path.join(T, "tabA1_main_app.tex"), dp)
+    if novos:
+        ds = pd.read_csv(os.path.join(a_.res, "dm_seeds.csv"))
+        dh = pd.read_csv(os.path.join(a_.res, "dm_horizon.csv"))
+        mc = pd.read_csv(os.path.join(a_.res, "mcs.csv"))
+        tab_tests(ds, dp, dh, mc, os.path.join(T, "tab9_tests.tex"))
+        tab_horizon_app(runs, dh, os.path.join(T, "tabA2_horizon_app.tex"))
     tab_horizon(runs, os.path.join(T, "tab4_horizon.tex"))
     tab_terciles(t, os.path.join(T, "tab5_terciles.tex"))
     seeds = tab_seeds(h1, os.path.join(T, "tab6_seeds.tex"))
