@@ -7,6 +7,11 @@ Artigo 5 — analise da simulacao de fluxo (results/streaming/artigo5_fluxo), ta
 Le summary.csv e, por simulacao, blocks.csv, events.json e predictions.csv. Escreve CSVs em --res,
 <out>/tables/*.tex e <out>/figures/*.pdf, e imprime as manchetes usadas no texto.
 
+Grid sintetico da revisao (series com sinal conhecido e quebra em 2024-01-01):
+    python analysis/artigo5_tabelas.py --grid results/streaming/revisao_fluxo_sintetico --res results/artigo5_sintetico \
+        --out <pasta> --eventos quebra
+(sem tab_events; latencia medida a partir da data da quebra em SYN-BRK.)
+
 Eventos de referencia para latencia: lista EVENTOS abaixo, fixada a partir do registro publico de
 eventos de mercado antes de calcular qualquer latencia (nao foi escolhida olhando os alarmes).
 A latencia e comparada com a de instantes de inicio sorteados ao acaso no mesmo periodo.
@@ -28,7 +33,13 @@ import numpy as np                # noqa: E402
 import pandas as pd               # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from artigo1_tabelas import ASSET, ASSETS, MODEL, fnum, tabela  # noqa: E402
+from artigo1_tabelas import ASSET as _ASSET_REAL, MODEL, fnum, tabela  # noqa: E402
+
+# rotulos dos ativos reais e das series sinteticas da revisao (analysis/gerar_sinteticos.py)
+ASSET = {**_ASSET_REAL, "SYNRWUSDT": "SYN-RW", "SYNARUSDT": "SYN-AR", "SYNTARUSDT": "SYN-TAR", "SYNBRKUSDT": "SYN-BRK"}
+ASSETS = list(_ASSET_REAL)          # redefinido em main() a partir do summary.csv
+MODO_EVENTOS = "publicos"           # "publicos" (ativos reais) ou "quebra" (series sinteticas)
+QUEBRA_SINTETICA = ("2024-01-01", "dynamics break (phi +0.25 to -0.25)")
 
 MODELS = ["lstm", "transformer"]
 POLICIES = ["A", "B", "C", "D", "E", "B_anch", "E_per"]
@@ -59,7 +70,25 @@ plt.rcParams.update({"font.size": 8, "axes.spines.top": False, "axes.spines.righ
 
 
 def eventos(sym):
+    if MODO_EVENTOS == "quebra":
+        # verdade conhecida: so a serie com quebra tem evento; SYN-AR nao tem nenhum
+        return [QUEBRA_SINTETICA] if sym == "SYNBRKUSDT" else []
     return EVENTOS_COMUNS + (EVENTOS_ETH if sym == "ETHUSDT" else [])
+
+
+def km_mediana(dur, detectado):
+    """Mediana de Kaplan-Meier do atraso ate o alarme; eventos sem alarme ate o fim da simulacao sao censurados."""
+    dur = np.asarray(dur, float)
+    det = np.asarray(detectado, bool)
+    if len(dur) == 0:
+        return np.nan
+    S = 1.0
+    for t in np.unique(dur[det]):
+        em_risco = (dur >= t).sum()
+        S *= 1.0 - ((dur == t) & det).sum() / em_risco
+        if S <= 0.5:
+            return float(t)
+    return np.nan
 
 
 def run_dir(grid, sym, model, pol, seed):
@@ -69,8 +98,8 @@ def run_dir(grid, sym, model, pol, seed):
 # ---------------------------------------------------------------- carga
 def carregar(grid):
     s = pd.read_csv(os.path.join(grid, "summary.csv"))
-    assert len(s) == 168, f"esperava 168 simulacoes, achei {len(s)}"
-    assert s.groupby(["symbol", "model", "policy"]).size().eq(3).all()
+    n_seed = s.groupby(["symbol", "model", "policy"]).size()
+    assert n_seed.nunique() == 1, f"numero de sementes desigual entre configuracoes: {n_seed.to_dict()}"
     blocos, alarmes = [], []
     for r in s.itertuples():
         d = run_dir(grid, r.symbol, r.model, r.policy, r.seed)
@@ -105,21 +134,23 @@ def resumo_politicas(s):
 def latencias(s, alarmes, rng):
     """Horas de cada evento ate o primeiro alarme (C e E), comparado com inicios aleatorios."""
     t0, t1 = pd.Timestamp("2023-01-01"), pd.Timestamp("2024-11-11 23:00")
+    h_fim = np.datetime64(t1, "h").astype(np.int64)
     linhas = []
     for (sym, model, pol, seed), a in alarmes[alarmes.policy.isin(["C", "E"])].groupby(
             ["symbol", "model", "policy", "seed"]):
         ts = np.sort(a.timestamp.values.astype("datetime64[h]").astype(np.int64))
         def lat(h0):
+            # sem alarme ate o fim: NaN em lat_h (nao detectado) e censura em cens_h para Kaplan-Meier
             j = np.searchsorted(ts, h0, side="left")
             return float(ts[j] - h0) if j < len(ts) else np.nan
         for data, nome in eventos(sym):
             h0 = np.datetime64(pd.Timestamp(data), "h").astype(np.int64)
             linhas.append({"symbol": sym, "model": model, "policy": pol, "seed": seed, "evento": nome,
-                           "data": data, "lat_h": lat(h0), "tipo": "evento"})
+                           "data": data, "lat_h": lat(h0), "cens_h": float(h_fim - h0), "tipo": "evento"})
         hs = rng.integers(np.datetime64(t0, "h").astype(np.int64), np.datetime64(t1, "h").astype(np.int64), 200)
         for h0 in hs:
             linhas.append({"symbol": sym, "model": model, "policy": pol, "seed": seed, "evento": "acaso",
-                           "data": None, "lat_h": lat(int(h0)), "tipo": "acaso"})
+                           "data": None, "lat_h": lat(int(h0)), "cens_h": float(h_fim - h0), "tipo": "acaso"})
     return pd.DataFrame(linhas)
 
 
@@ -192,21 +223,28 @@ def tab_latency(lat, out):
             cel = []
             for model in MODELS:
                 q = lat[(lat.symbol == sym) & (lat.model == model) & (lat.policy == pol)]
-                ev, ac = q[q.tipo == "evento"].lat_h, q[q.tipo == "acaso"].lat_h
-                cel += [fnum(ev.median(), 0), fnum(ac.median(), 0), f"{100 * (ev <= 72).mean():.0f}",
-                        f"{100 * (ac <= 72).mean():.0f}"]
+                qe, qa = q[q.tipo == "evento"], q[q.tipo == "acaso"]
+                ev, ac = qe.lat_h, qa.lat_h
+                kme = km_mediana(ev.fillna(qe.cens_h), ev.notna())
+                kma = km_mediana(ac.fillna(qa.cens_h), ac.notna())
+                cel += [fnum(kme, 0), fnum(kma, 0), f"{100 * (ev <= 72).mean():.0f}",
+                        f"{100 * (ac <= 72).mean():.0f}", f"{int(ev.isna().sum())}/{len(ev)}"]
             first = f"\\multirow{{2}}{{*}}{{{ASSET[sym]}}}" if i == 0 else ""
             rows.append(f"{first} & {pol} & " + " & ".join(cel) + " \\\\")
-    head = ("& & \\multicolumn{4}{c}{LSTM} & \\multicolumn{4}{c}{Transformer} \\\\ \\cmidrule(lr){3-6}\\cmidrule(lr){7-10}\n"
-            "& & \\multicolumn{2}{c}{Median lag (h)} & \\multicolumn{2}{c}{\\% within 72 h} & "
-            "\\multicolumn{2}{c}{Median lag (h)} & \\multicolumn{2}{c}{\\% within 72 h} \\\\\n"
-            "Asset & Policy & Event & Random & Event & Random & Event & Random & Event & Random")
+    head = ("& & \\multicolumn{5}{c}{LSTM} & \\multicolumn{5}{c}{Transformer} \\\\ \\cmidrule(lr){3-7}\\cmidrule(lr){8-12}\n"
+            "& & \\multicolumn{2}{c}{Median lag (h)} & \\multicolumn{2}{c}{\\% within 72 h} & Miss & "
+            "\\multicolumn{2}{c}{Median lag (h)} & \\multicolumn{2}{c}{\\% within 72 h} & Miss \\\\\n"
+            "Asset & Policy & Event & Random & Event & Random & & Event & Random & Event & Random &")
     tabela(rows, head,
            "Detection latency of the two triggered policies: hours from each documented market event "
            "(Table~\\ref{tab:events}) to the first alarm, pooled over events and seeds, against the same quantity for "
-           "200 onset times drawn uniformly over the simulation period per run. A monitor that reacts to the events "
+           "200 onset times drawn uniformly over the simulation period per run. Median lag: Kaplan--Meier median, "
+           "with events not followed by any alarm before the end of the simulation treated as censored. Miss: "
+           "event--seed pairs with no alarm before the end of the simulation. Alarms of the two backbones coincide "
+           "for most events, so the effective number of independent events is the number of rows of "
+           "Table~\\ref{tab:events} per asset, not the pooled count. A monitor that reacts to the events "
            "should show a shorter lag and a larger share within 72 hours for the events than for the random onsets.",
-           "tab:latency", out, "llrrrrrrrr", pos="t")
+           "tab:latency", out, "llrrrrrrrrrr", pos="t")
 
 
 def tab_events(out):
@@ -269,7 +307,8 @@ def fig_monthly(b, out):
     plt.close(fig)
 
 
-def fig_monitor(grid, out, sym="BTCUSDT", model="lstm", seed=1482563973):
+def fig_monitor(grid, out, sym=None, model="lstm", seed=1482563973):
+    sym = sym or ASSETS[0]
     fig, axs = plt.subplots(4, 1, figsize=(7.2, 5.6), sharex=True, gridspec_kw={"height_ratios": [1, 1, 1, 1.1]})
     for k, (pol, cor, nome) in enumerate([("A", PCOL["A"], "global (A)"), ("D", PCOL["D"], "anchored (D)")]):
         d = run_dir(grid, sym, model, pol, seed)
@@ -321,13 +360,15 @@ def manchetes(s, t, lat, h2, dz):
           .round(5).to_string())
     print("\nH3 retreinos medios:\n", s.groupby(["policy", "model"]).n_retrain.mean().unstack().round(1).to_string())
     print("alarmes/720h (passivo A, D e ativos C, E):\n",
-          (s.groupby(["policy", "model"]).n_alarms.mean() / (16343 / BLOCK_H)).unstack().round(2).to_string())
+          (s.groupby(["policy", "model"]).n_alarms.mean() / (s.n_hours.median() / BLOCK_H)).unstack().round(2).to_string())
     print("\nh calibrado:\n", s.groupby(["normalization", "model"]).cusum_h.describe()[["min", "50%", "max"]].round(2)
           .to_string())
     print("ARL0 atingido (global):", s[s.normalization == "global"].cusum_arl0.describe()[["min", "50%", "max"]].round(0)
           .to_dict())
-    print("\nlatencia (mediana, h):\n", lat.groupby(["policy", "model", "tipo"]).lat_h.median().unstack().round(0)
-          .to_string())
+    km = lat.groupby(["policy", "model", "tipo"]).apply(lambda q: km_mediana(q.lat_h.fillna(q.cens_h), q.lat_h.notna()))
+    print("\nlatencia (mediana de Kaplan-Meier, h; nao detectados censurados):\n", km.unstack().round(0).to_string())
+    print("nao detectados ate o fim:\n", lat.assign(miss=lat.lat_h.isna()).groupby(["policy", "model", "tipo"]).miss
+          .mean().unstack().round(3).to_string())
     print("% <=72h:\n", lat.assign(ok=lat.lat_h <= 72).groupby(["policy", "model", "tipo"]).ok.mean().unstack()
           .mul(100).round(0).to_string())
     print("\nsd(z) por bloco, razao max/min (mediana):\n", dz.groupby(["policy", "model"]).sd_ratio.median().unstack()
@@ -346,11 +387,16 @@ def main():
     ap.add_argument("--grid", default="results/streaming/artigo5_fluxo")
     ap.add_argument("--res", default="results/artigo5")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--eventos", choices=["publicos", "quebra"], default="publicos",
+                    help="publicos: lista EVENTOS_* (ativos reais); quebra: data da quebra das series sinteticas")
     a = ap.parse_args()
+    global ASSETS, MODO_EVENTOS
+    MODO_EVENTOS = a.eventos
     for d in (a.res, os.path.join(a.out, "tables"), os.path.join(a.out, "figures")):
         os.makedirs(d, exist_ok=True)
     rng = np.random.default_rng(1482563973)
     s, blocos, alarmes = carregar(a.grid)
+    ASSETS = [x for x in ASSET if x in set(s.symbol)]
     t = resumo_politicas(s)
     lat = latencias(s, alarmes, rng)
     b = blocos_com_evento(blocos)
@@ -360,7 +406,8 @@ def main():
                      ("alarms", alarmes)]:
         df.to_csv(os.path.join(a.res, f"{nome}.csv"), index=False)
     tab_policies(t, os.path.join(a.out, "tables", "tab_policies.tex"))
-    tab_events(os.path.join(a.out, "tables", "tab_events.tex"))
+    if MODO_EVENTOS == "publicos":
+        tab_events(os.path.join(a.out, "tables", "tab_events.tex"))
     tab_latency(lat, os.path.join(a.out, "tables", "tab_latency.tex"))
     tab_rollback(s, os.path.join(a.out, "tables", "tab_rollback.tex"))
     fig_monthly(b, os.path.join(a.out, "figures", "fig_monthly.pdf"))
