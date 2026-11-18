@@ -123,7 +123,7 @@
   "none"
  ],
  "grid_id": "revisao_ablacao_escala",
- "_descricao": "Revisao (18/11/2026), ablacao da escala da normalizacao ancorada: mesma ancora (ultimo preco), escala so |p_t| (y_mode relative_last, i.e. retorno simples) em vez de |p_t| sigma_W sqrt(h). 4 ativos x 3 backbones x 3 sementes = 36 execucoes; comparar com a ancorada nas mesmas sementes (artigo1_principal_H1 + artigo1_sementes_H1; linear so tem a semente principal, por isso a ancorada linear entra aqui tambem).",
+ "_descricao": "Revisao (18/11/2026), ablacao da escala da normalizacao ancorada: mesma ancora (ultimo preco), escala so |p_t| (y_mode relative_last, i.e. retorno simples) em vez de |p_t| sigma_W sqrt(h). 4 ativos x 3 backbones x 3 sementes = 36 execucoes; comparar com a ancorada nas mesmas sementes (artigo1_principal_H1 + artigo1_sementes_H1 e _linear).",
  "model_type": [
   "lstm",
   "transformer",
