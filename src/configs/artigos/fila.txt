@@ -54,3 +54,9 @@ configs/artigos/artigo4_sementes_H24_evomsn.json
 # 06/11/2026: Transformer+EvoMSN ETH L=168 (semente 1710911661) estourou 6 h na reexecucao; refazer so ela com limite de 14 h
 cmd rerun_timeout_L168_evomsn NAHAS_TRAIN_TIMEOUT_S=50400 python run_grid.py configs/artigos/artigo4_L168_H1_evomsn.json --rerun-failed
 cmd artigo5_fluxo systemd-run --user --scope -q -p MemoryMax=24G -p MemorySwapMax=0 ../venv/bin/python run_streaming.py configs/artigos/artigo5_fluxo.json --workers 2 --gpus 0,1
+# --- 18/11/2026: revisao dos artigos (pacote minimo de GPU, ~130 GPU-h). Series sinteticas: analysis/gerar_sinteticos.py (ja inseridas no MySQL, source='synthetic')
+configs/artigos/revisao_sintetico_H1.json
+cmd revisao_fluxo_sintetico systemd-run --user --scope -q -p MemoryMax=24G -p MemorySwapMax=0 ../venv/bin/python run_streaming.py configs/artigos/revisao_fluxo_sintetico.json --workers 2 --gpus 0,1
+configs/artigos/revisao_transformer_pe.json
+configs/artigos/revisao_ablacao_escala.json
+configs/artigos/revisao_ablacao_escala_linear_anc.json
