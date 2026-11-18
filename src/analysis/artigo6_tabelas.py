@@ -37,7 +37,7 @@ def tab_papers(art):
         if rr.empty or rr.verdict.str.startswith("not assessable").all():
             # uma linha por artigo
             reason = rr.verdict.iloc[0] if not rr.empty else str(a.rw_verdict)
-            reason = reason.replace("not assessable", "n/a").replace("normalized units", "normalized").replace("asset not in local DB; ", "")
+            reason = reason.replace("not assessable", "n/a").replace("normalized units", "normalized").replace("asset not in local DB; period NR", "asset not in database, period NR")
             metric = "normalized scale" if "normalized" in reason else "see sheet"
             period = "declared" if str(a.test_period_declared).startswith("yes") else ("partial" if str(a.test_period_declared).startswith("partial") else "NR")
             rows.append(f"\\citet{{{key}}} & {esc(a.assets).split('(')[0].strip()[:18]} & {freq} & {period} & {metric} & -- & {esc(reason)} \\\\")
@@ -158,20 +158,20 @@ def tab_pipeline_table(df, art):
                 n_loss = int(((x["dm"] > 0) & (x["dm_p"] < 0.05)).sum())
                 zero = f"{med.rmse_zero:,.1f}" + ("$^{\\ast}$" if x["zero_eq_rw"].all() else "")
                 rows.append(f"{PIPE[model]} & {norm} & {sym[:3]} & {med.rmse:,.1f} & {med.rmse_rw:,.1f} & {_f(med.U, 4)} & "
-                            f"{_f(med.rho)} & {_f(med.bet, 2)} & {_f(med.sd_ratio, 2)} & {_f(med.da)} & {pt_txt} & {pt_n} & "
+                            f"{_f(med.r2, 3)} & {_f(med.rho)} & {_f(med.bet, 2)} & {_f(med.sd_ratio, 2)} & {_f(med.da)} & {pt_txt} & {pt_n} & "
                             f"{_f(med.dm, 2)} & {n_win}/{n_loss} & {zero} \\\\")
             rows.append("\\addlinespace")
     rows = rows[:-1]
     cap = ("Reimplemented pipelines under the protocol, hourly test partition (9481 one-step forecasts per run; BTC/USDT and ETH/USDT). "
-           "Medians over five seeds; RMSE in USDT. $U$: model RMSE over random-walk RMSE. $\\rho$: correlation between predicted and realized increments; "
+           "Medians over five seeds; RMSE in USDT. $U$: model RMSE over random-walk RMSE. $R^2$: coefficient of determination on the price level (random walk: 0.999 on both assets). $\\rho$: correlation between predicted and realized increments; "
            "Bet: $\\mathbb{E}|\\hat{\\delta}|/\\mathbb{E}|\\delta|$; $\\sigma$ ratio: $\\sigma_{\\hat{\\delta}}/\\sigma_{\\delta}$. "
            "DA: directional accuracy over the samples with $\\delta\\neq 0$; PT: median Pesaran-Timmermann statistic and, after it, the seeds with a significantly positive value at 5\\% over the seeds where it is defined ($^{\\dagger}$: some seeds predict the same sign in every hour, so that DA equals the share of up or down moves and the test is undefined; -- in every seed). "
            "DM: Diebold-Mariano statistic against the random walk (negative favours the model); W/L: seeds with a significant win or loss at 5\\%. "
            "Zero: RMSE when the network output is replaced by zero in normalized units; $^{\\ast}$ equal to the random walk in every seed.")
-    linhas = ["\\begin{table*}[t]", "\\centering", "\\footnotesize", "\\setlength{\\tabcolsep}{4pt}",
+    linhas = ["\\begin{table*}[t]", "\\centering", "\\footnotesize", "\\setlength{\\tabcolsep}{3pt}",
               f"\\caption{{{cap}}}", "\\label{tab:pipelines}",
-              "\\begin{tabular}{@{}lllrrrrrrrrrrrr@{}}", "\\toprule",
-              "Pipeline & Target & Asset & RMSE & RMSE RW & $U$ & $\\rho$ & Bet & $\\sigma$ ratio & DA & PT & PT+ & DM & W/L & Zero \\\\",
+              "\\begin{tabular}{@{}lllrrrrrrrrrrrrr@{}}", "\\toprule",
+              "Pipeline & Target & Asset & RMSE & RMSE RW & $U$ & $R^2$ & $\\rho$ & Bet & $\\sigma$ ratio & DA & PT & PT+ & DM & W/L & Zero \\\\",
               "\\midrule", *rows, "\\bottomrule", "\\end{tabular}", "\\end{table*}"]
     open(os.path.join(art, "tables", "tab_pipelines.tex"), "w").write("\n".join(linhas) + "\n")
 
