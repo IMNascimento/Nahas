@@ -45,17 +45,44 @@ def share_sem_ativo(an):
 
 
 # ---------------------------------------------------------------- tabelas
-def tab_anova(an, out):
+def tab_anova(an, out, fl=None, ra=None, og=None):
+    """fl: anova_fl.csv (p Freedman-Lane); ra: anova_random_asset.csv (ativo aleatorio);
+    og: ANOVA de log U com omega2 generalizado (anova_logU_omegaG.csv). Sem eles, a tabela antiga."""
     sh = share_sem_ativo(an)
     rows = []
+    rev = fl is not None
+    fl = fl.set_index("term") if rev else None
+    ra = ra.set_index("term") if ra is not None else None
+    og = og.set_index("term") if og is not None else None
     for r in an.itertuples():
-        rows.append(f"{TERM.get(r.term, r.term)} & {int(r.df)} & {r.ss:.2f} & {sci(r.F) if r.F >= 1e4 else fnum(r.F, 1)} & {pval(r.p)} & "
-                    f"{pval(r.p_perm, perm=True)} & {fnum(r.eta2p)} & {fnum(r.omega2, 4)} & {'--' if r.term == 'asset' else fnum(100 * sh[r.term], 1)} \\\\")
+        base = f"{TERM.get(r.term, r.term)} & {int(r.df)} & {r.ss:.2f} & {sci(r.F) if r.F >= 1e4 else fnum(r.F, 1)} & {pval(r.p)} & "
+        if rev:
+            pfl = fl.loc[r.term, "p_fl"] if r.term in fl.index else np.nan
+            pfl_s = "$<$0.001" if np.isfinite(pfl) and pfl < 1e-3 else pval(pfl)
+            if ra is not None and r.term in ra.index:
+                q = ra.loc[r.term]
+                fr = f"{fnum(q.F, 1)} ({int(q.df)},\\,{int(q.df_den)})"
+            else:
+                fr = "--"
+            ogv = fnum(og.loc[r.term, "omega2_G"], 3) if og is not None and r.term in og.index else "--"
+            rows.append(base + f"{pfl_s} & {fr} & {fnum(r.omega2, 4)} & {ogv} & {'--' if r.term == 'asset' else fnum(100 * sh[r.term], 1)} \\\\")
+        else:
+            rows.append(base + f"{pval(r.p_perm, perm=True)} & {fnum(r.eta2p)} & {fnum(r.omega2, 4)} & {'--' if r.term == 'asset' else fnum(100 * sh[r.term], 1)} \\\\")
+    if rev:
+        rows.append(f"Residual & {int(an.residual_df.iloc[0])} & {an.residual_ss.iloc[0]:.2f} & & & & & & & {fnum(100 * sh['Residual'], 1)} \\\\")
+        tabela(rows, "Term & df & SS & $F$ & $p$ & $p_{\\mathrm{FL}}$ & $F_{\\mathrm{asset\\,rand.}}$ (df) & $\\omega^2$ & $\\omega^2_G$ ($\\log U$) & \\% SS w/o asset",
+               "Analysis of variance of the log test RMSE over the 1200 cells of the $H=1$ design (type II sums of squares; seed as a fixed block). "
+               "Terms ordered by $\\omega^2$. $p_{\\mathrm{FL}}$: Freedman--Lane permutation $p$ (4999 permutations of the residuals of the reduced model; the smallest attainable value is 0.0002). "
+               "$F_{\\mathrm{asset\\,rand.}}$: the term tested against its interaction with the asset, which treats the asset as a random factor (fitted in the full four-way factorial; "
+               "numerator and denominator degrees of freedom in parentheses; all $p<0.002$). $\\omega^2_G$: generalized omega squared of \\citet{OlejnikAlgina2003} on $\\log U$, "
+               "with asset and seed as measured factors. Last column: share of the sum of squares once the asset main effect, which is the price level of each pair, is removed.",
+               "tab:anova", out, "lrrrrrcrrr", size="scriptsize")
+        return
     rows.append(f"Residual & {int(an.residual_df.iloc[0])} & {an.residual_ss.iloc[0]:.2f} & & & & & & {fnum(100 * sh['Residual'], 1)} \\\\")
     tabela(rows, "Term & df & SS & $F$ & $p$ & $p_{\\mathrm{perm}}$ & $\\eta^2_p$ & $\\omega^2$ & \\% SS w/o asset",
            "Analysis of variance of the log test RMSE over the 1200 cells of the $H=1$ design (type II sums of squares; seed as a fixed block). "
            "Terms ordered by $\\omega^2$; $p_{\\mathrm{perm}}$ from 999 permutations of the labels of the term within strata of the other factors (not computed for the seed, which is the blocking factor). The last column is the share of the sum of squares once the asset main effect, which is the price level "
-           "of each pair, is removed; with $\\log U$ as response the $F$ statistics of every term without the asset are identical.",
+           "of each pair, is removed.",
            "tab:anova", out, "lrrrrrrrr")
 
 
@@ -124,11 +151,54 @@ def tab_ablations(ab, out):
     name = {"A1": "A1 Transformer, no LayerNorm", "A2": "A2 Transformer + pos. enc.", "A3": "A3 LSTM + LayerNorm"}
     for r in ab.itertuples():
         rows.append(f"{name[r.ablation]} & {ASSET[r.asset]} & {r.delta_ref_mean:.3f} & {r.delta_abl_mean:.3f} & {r.diff_mean:+.3f} & "
-                    f"{r.t:+.2f} & {pval(r.p)} & {r.n_sign_up}/{r.n_sign_down} & {hyp[r.ablation]} \\\\")
-    tabela(rows, "Ablation & Asset & $\\bar\\Delta$ ref. & $\\bar\\Delta$ abl. & diff. & $t_4$ & $p$ & up/down & Hypothesis",
+                    f"{r.t:+.2f} & {pval(r.p)} & {pval(getattr(r, 'p_holm', np.nan))} & {r.n_sign_up}/{r.n_sign_down} & {hyp[r.ablation]} \\\\")
+    tabela(rows, "Ablation & Asset & $\\bar\\Delta$ ref. & $\\bar\\Delta$ abl. & diff. & $t_4$ & $p$ & $p_{\\mathrm{Holm}}$ & up/down & Hypothesis",
            "Degradation under global scaling, $\\Delta = \\log \\mathrm{RMSE}_{\\mathrm{global}} - \\log \\mathrm{RMSE}_{\\mathrm{window\\,Z}}$, "
            "for the unmodified architecture (ref.) and the ablation (abl.), mean over five seeds at $L=96$, $H=1$; paired $t$ test across seeds and "
-           "number of seeds on which the ablation raised/lowered $\\Delta$.", "tab:ablations", out, "llrrrrrcl")
+           "Holm correction over the six comparisons; number of seeds on which the ablation raised/lowered $\\Delta$.", "tab:ablations", out, "llrrrrrrcl")
+
+
+def tab_paired(pr, out):
+    """Wilcoxon pareado entre normalizacoes dentro de cada arquitetura (log U), Holm por arquitetura."""
+    rows = []
+    for m in MODELS:
+        g = pr[pr.arch == m]
+        for i, r in enumerate(g.itertuples()):
+            rows.append(f"{MODEL[m] if i == 0 else ''} & {NORM[r.a]} -- {NORM[r.b]} & {r.median_diff:+.3f} & {r.n_a_better}/{r.n} & {pval(r.p_holm)} \\\\")
+        rows.append("\\addlinespace")
+    rows = rows[:-1]
+    tabela(rows, "Architecture & Pair (first minus second) & median $\\Delta \\log U$ & first better & $p_{\\mathrm{Holm}}$",
+           "Paired comparisons between normalizations within each architecture, on $\\log U$. Each pair of cells shares seed, window length and asset "
+           "(80 pairs); Wilcoxon signed-rank test, Holm correction over the ten comparisons of each architecture.", "tab:paired", out, "llrrr", size="scriptsize")
+
+
+def tab_dm(dm, out):
+    rows = []
+    for n in NORMS:
+        for i, m in enumerate(MODELS):
+            r = dm[(dm.norm == n) & (dm.arch == m)].iloc[0]
+            rows.append(f"{NORM[n] if i == 0 else ''} & {MODEL[m]} & {int(r.n_U_lt_1)} & {int(r.n_better_p05)} & {int(r.n_worse_p05)} & {int(r.n_worse_holm)} & "
+                        f"{r.da_median:.3f} & [{r.da_min:.3f}, {r.da_max:.3f}] \\\\")
+        rows.append("\\addlinespace")
+    rows = rows[:-1]
+    tabela(rows, "Normalization & Architecture & $U<1$ & better & worse & worse (Holm) & DA median & DA range",
+           "Comparison of each cell with persistence (80 cells per row). $U<1$: cells with lower RMSE than persistence. Better/worse: Diebold--Mariano test "
+           "with the Harvey--Leybourne--Newbold correction, $p<0.05$; worse (Holm): after Holm correction over the 1200 cells (no cell is better after correction). "
+           "DA: directional accuracy of the forecast change.", "tab:dm", out, "llrrrrrc", size="scriptsize")
+
+
+def tab_ols(ol, out):
+    rows = []
+    for a in ASSETS:
+        g = ol[ol.asset == a].sort_values("L")
+        for i, r in enumerate(g.itertuples()):
+            rows.append(f"{ASSET[a] if i == 0 else ''} & {int(r.L)} & {r.U_ols:.3f} & {r.U_sgd_median:.3f} & [{r.U_sgd_min:.3f}, {r.U_sgd_max:.3f}] \\\\")
+        rows.append("\\addlinespace")
+    rows = rows[:-1]
+    tabela(rows, "Asset & $L$ & $U$ least squares & $U$ trained, median & trained, range",
+           "Linear backbone under global standardization: closed-form least squares on the same windows, split and embargo, against the five trained runs "
+           "(Adam, early stopping). Ordinary least squares is invariant to an affine rescaling of inputs and target, so its solution is the same under any global scaler.",
+           "tab:ols", out, "lrrrc", size="scriptsize")
 
 
 # ---------------------------------------------------------------- figuras
@@ -239,6 +309,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--res", default="results/artigo4")
     ap.add_argument("--perm", default=None, help="pasta com anova.csv/anova_H24.csv de uma rodada com --perms (traz p_perm)")
+    ap.add_argument("--rev", default=None, help="pasta de artigo4_revisao.py (Freedman-Lane, ativo aleatorio, pareados, DM, OLS)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     tdir, fdir = os.path.join(a.out, "tables"), os.path.join(a.out, "figures")
@@ -251,7 +322,16 @@ def main():
     if "log_U" not in cells:
         cells["log_U"] = np.log(cells["U"])
     anU, vc, tk, r, ab = rd("anova_logU.csv"), rd("varcomp.csv"), rd("tukey.csv"), rd("ratios.csv"), rd("ablations.csv")
-    tab_anova(an, os.path.join(tdir, "tab_anova.tex"))
+    rv = (lambda n: pd.read_csv(os.path.join(a.rev, n)) if a.rev and os.path.exists(os.path.join(a.rev, n)) else None)  # noqa: E731
+    if rv("ablacoes_holm.csv") is not None:
+        ab = rv("ablacoes_holm.csv")
+    tab_anova(an, os.path.join(tdir, "tab_anova.tex"), fl=rv("anova_fl.csv"), ra=rv("anova_random_asset.csv"), og=rv("anova_logU_omegaG.csv"))
+    if rv("pareados.csv") is not None:
+        tab_paired(rv("pareados.csv"), os.path.join(tdir, "tab_paired.tex"))
+    if rv("dm_da.csv") is not None:
+        tab_dm(rv("dm_da.csv"), os.path.join(tdir, "tab_dm.tex"))
+    if rv("ols_linear.csv") is not None:
+        tab_ols(rv("ols_linear.csv"), os.path.join(tdir, "tab_ols.tex"))
     tab_u(cells, os.path.join(tdir, "tab_u.tex"))
     tab_ratios(r, os.path.join(tdir, "tab_ratios.tex"))
     tab_tukey(tk, os.path.join(tdir, "tab_tukey.tex"))
