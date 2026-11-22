@@ -59,3 +59,7 @@ configs/artigos/revisao_sintetico_H1.json
 cmd revisao_fluxo_sintetico systemd-run --user --scope -q -p MemoryMax=24G -p MemorySwapMax=0 ../venv/bin/python run_streaming.py configs/artigos/revisao_fluxo_sintetico.json --workers 2 --gpus 0,1
 configs/artigos/revisao_transformer_pe.json
 configs/artigos/revisao_ablacao_escala.json
+# --- 22/11/2026: extras da revisao (Transformer ancorado nos sinteticos; LSTM do smoke com keras 3.7.0) e religar o vLLM no fim
+configs/artigos/revisao_transformer_sintetico_ajuste.json
+cmd rerun_smoke_keras python run_grid.py configs/artigos/smoke_servidor.json --rerun-filter MODEL_TYPE=lstm
+cmd religar_vllm ai vllm qwen35-9b-abl
