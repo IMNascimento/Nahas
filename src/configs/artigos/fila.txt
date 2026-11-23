@@ -63,3 +63,6 @@ configs/artigos/revisao_ablacao_escala.json
 configs/artigos/revisao_transformer_sintetico_ajuste.json
 cmd rerun_smoke_keras python run_grid.py configs/artigos/smoke_servidor.json --rerun-filter MODEL_TYPE=lstm
 cmd religar_vllm ai vllm qwen35-9b-abl
+# --- 23/11/2026: Transformer ancorado com lr=1e-4 nos dados reais; religar o vLLM no fim
+configs/artigos/revisao_transformer_reais_lr1e4.json
+cmd religar_vllm_2 ai vllm qwen35-9b-abl
