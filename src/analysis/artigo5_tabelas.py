@@ -382,6 +382,16 @@ def manchetes(s, t, lat, h2, dz):
     print("\nrejeitados:\n", rej.round(3).to_string())
 
 
+
+def tabelas_largas(pasta):
+    """O template cas-dc tem duas colunas e as tabelas do artigo 5 sao largas: table -> table*."""
+    for f in glob.glob(os.path.join(pasta, "tables", "*.tex")):
+        t = open(f).read()
+        t2 = t.replace("\\begin{table}[", "\\begin{table*}[").replace("\\end{table}", "\\end{table*}")
+        if t2 != t:
+            open(f, "w").write(t2)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--grid", default="results/streaming/artigo5_fluxo")
@@ -412,6 +422,7 @@ def main():
     tab_rollback(s, os.path.join(a.out, "tables", "tab_rollback.tex"))
     fig_monthly(b, os.path.join(a.out, "figures", "fig_monthly.pdf"))
     fig_monitor(a.grid, os.path.join(a.out, "figures", "fig_monitor.pdf"))
+    tabelas_largas(a.out)
     manchetes(s, t, lat, h2, dz)
 
 

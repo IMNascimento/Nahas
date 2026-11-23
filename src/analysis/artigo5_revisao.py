@@ -33,7 +33,7 @@ from scipy import stats
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from artigo5_tabelas import ASSET, EVENTOS_COMUNS, EVENTOS_ETH, km_mediana  # noqa: E402
+from artigo5_tabelas import ASSET, EVENTOS_COMUNS, EVENTOS_ETH, km_mediana, tabelas_largas  # noqa: E402
 from artigo1_tabelas import MODEL, fnum, tabela  # noqa: E402
 from utils.baselines import diebold_mariano  # noqa: E402
 
@@ -602,6 +602,7 @@ def main():
         t = sensibilidade(a.grid, s, a.res, rng)
         tab_sensibilidade(t, os.path.join(a.out, "tables", "tab_sensitivity.tex"))
         print(t.groupby(["policy", "k", "arl0"])[["alarms_per_720h", "events_72h", "converged"]].mean().round(3).to_string())
+    tabelas_largas(a.out)
 
 
 if __name__ == "__main__":
