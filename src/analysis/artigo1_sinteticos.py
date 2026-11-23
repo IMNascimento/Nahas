@@ -238,6 +238,35 @@ def main():
     open(os.path.join(a.out, "tables", "tab_scale_ablation.tex"), "w").write("\n".join(S) + "\n")
     print(pd.DataFrame(ab_res).to_string())
 
+    # ---------------- Transformer ancorado com lr=1e-4 nos precos (revisao_transformer_reais_lr1e4)
+    # Numeros citados no fim da Sec. 7.7, na discussao e nas limitacoes (sem tabela). DM vs persistencia do
+    # metrics.json de cada execucao (Newey-West, correcao de Harvey), Holm sobre as 24 execucoes da grade.
+    lr4_dir = os.path.join(a.grid, "revisao_transformer_reais_lr1e4")
+    if os.path.isdir(lr4_dir):
+        lr4 = carregar(lr4_dir)
+        dmv = []
+        for rid in lr4.run_id:
+            d = json.load(open(os.path.join(lr4_dir, rid, "metrics.json")))["baselines"]["dm_model_vs_persistence"]
+            dmv.append((d["dm_stat"], d["p_value"]))
+        lr4["dm"], lr4["p"] = zip(*dmv)
+        assert len(lr4) == 24 and set(lr4.op) == {"anchored"} and set(lr4.lr) == {1e-4}, lr4[["op", "lr"]]
+        lr4["p_holm"] = holm(lr4["p"].to_numpy())
+        lr4["melhor"], lr4["pior"] = (lr4.p < 0.05) & (lr4.dm < 0), (lr4.p < 0.05) & (lr4.dm > 0)
+        lr4["melhor_holm"], lr4["pior_holm"] = (lr4.p_holm < 0.05) & (lr4.dm < 0), (lr4.p_holm < 0.05) & (lr4.dm > 0)
+        ref = base[base.op == "anchored"].groupby("symbol").U.median().rename("U_lr1e3")
+        por_ativo = lr4.groupby(["dropout", "symbol"]).U.median().unstack(0).join(ref)
+        print("\n== Transformer ancorado, lr=1e-4, precos: U mediano por ativo (coluna U_lr1e3 = grade principal)")
+        print(por_ativo.to_string())
+        res = lr4.groupby("dropout").agg(n=("U", "size"), abaixo=("U", lambda u: int((u < 1).sum())),
+                                         U_min=("U", "min"), U_max=("U", "max"), melhor=("melhor", "sum"),
+                                         pior=("pior", "sum"), melhor_holm=("melhor_holm", "sum"),
+                                         pior_holm=("pior_holm", "sum"))
+        print(res.to_string())
+        os.makedirs(os.path.join(a.out, "dados"), exist_ok=True)
+        lr4.drop(columns=["test_csv"]).to_csv(os.path.join(a.out, "dados", "transformer_reais_lr1e4.csv"), index=False)
+    else:
+        print("aviso: grade revisao_transformer_reais_lr1e4 ausente; secao do Transformer real com lr=1e-4 pulada")
+
 
 if __name__ == "__main__":
     main()
